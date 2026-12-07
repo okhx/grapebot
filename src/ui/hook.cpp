@@ -84,10 +84,11 @@ constexpr int KEY_MW_DOWN = 0x98;
 
 namespace {
 HWND gameWindowForCurrentContext() {
+    if (!wglGetCurrentContext()) return nullptr;
     if (HDC dc = wglGetCurrentDC()) {
-        return WindowFromDC(dc);
+        if (HWND window = WindowFromDC(dc)) return window;
     }
-    return nullptr;
+    return GetActiveWindow();
 }
 }
 
@@ -95,6 +96,17 @@ LRESULT CALLBACK h_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
     bool shiftHeld = GetKeyState(VK_SHIFT) & 0x8000;
     bool ctrlHeld = GetKeyState(VK_CONTROL) & 0x8000;
     bool altHeld = GetKeyState(VK_MENU) & 0x8000;
+
+    auto* bindings = BindingManager::get();
+    if ((uMsg == WM_KEYDOWN || uMsg == WM_KEYUP) && wParam == 'F' &&
+        !ctrlHeld && !shiftHeld && !altHeld && !bindings->isWaitingForKey() &&
+        !ImGui::GetIO().WantTextInput &&
+        !CCIMEDispatcher::sharedDispatcher()->hasDelegate()) {
+        if (uMsg == WM_KEYDOWN && !(lParam & (LPARAM{1} << 30))) {
+            GrapeEngine::get()->ui().toggle();
+        }
+        return 0;
+    }
 
     if (uMsg == WM_SIZE) {
         ImGuiHookCtx::get().handleResize(LOWORD(lParam), HIWORD(lParam));
@@ -675,7 +687,13 @@ void ImGuiHookCtx::draw() {
     const float uiScale = std::isfinite(savedScale) && savedScale >= 0.1f
         ? savedScale : 1.0f;
     constexpr float windowsOverlayScale = 2.25f;
-    const float overlayScale = windowsOverlayScale * uiScale;
+    RECT client{};
+    float overlayScale = windowsOverlayScale * uiScale;
+    if (m_hWnd && GetClientRect(m_hWnd, &client) && client.right > 0 && client.bottom > 0) {
+        // Keep the menu usable in small windows and on low-resolution displays.
+        const float fit = std::min(client.right / 560.0f, client.bottom / 360.0f);
+        overlayScale = std::min(overlayScale, fit);
+    }
     if (m_hWnd) ImGui_ImplWin32_NewFrame(overlayScale);
     {
         auto& io = ImGui::GetIO();
